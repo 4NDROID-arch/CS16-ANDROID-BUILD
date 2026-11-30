@@ -1,23 +1,25 @@
 
-name: CS16 Android Native Build
+name: CS16 Android Build
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 permissions:
   contents: read
 
 jobs:
   build:
+    name: Build CS16 Android
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout our repository
         uses: actions/checkout@v5
 
-      - name: Checkout CS16Client source
+      - name: Checkout CS16Client
         uses: actions/checkout@v5
         with:
           repository: FWGS/cs16-client
@@ -34,40 +36,62 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android NDK and CMake
+      - name: Accept Android licenses
         run: |
-          sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
+          yes | sdkmanager --licenses || true
 
-      - name: Build Android APK
+      - name: Install SDK NDK and CMake
+        run: |
+          sdkmanager --update
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.1.10909125" \
+            "cmake;3.22.1"
+
+      - name: Check Android tools
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          ls "$ANDROID_HOME/ndk"
+          ls "$ANDROID_HOME/cmake"
+          java -version
+
+      - name: Build CS16Client
         working-directory: source/CS16Client/android
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon assembleGitRelease
 
-      - name: Extract native libraries
+      - name: Prepare output
         run: |
           mkdir -p output/apk
           mkdir -p output/native
 
           APK=$(find source/CS16Client/android/app/build/outputs/apk \
-            -name '*.apk' | head -n 1)
+            -type f -name '*.apk' | head -n 1)
 
-          test -n "$APK"
+          if [ -z "$APK" ]; then
+            echo "APK not found"
+            exit 1
+          fi
+
           cp "$APK" output/apk/CS16Client.apk
 
           unzip -q "$APK" 'lib/*' -d output/native
 
-          find output/native -type f -name '*.so'
+          echo "Native libraries:"
+          find output/native -name '*.so'
 
       - name: Package native libraries
         run: |
           cd output
           zip -r native-libraries.zip native
 
-      - name: Upload build results
+      - name: Upload APK and libraries
         uses: actions/upload-artifact@v4
         with:
-          name: CS16-ANDROID-BUILD
+          name: CS16-Android-Build
           path: |
             output/apk/CS16Client.apk
             output/native-libraries.zip
