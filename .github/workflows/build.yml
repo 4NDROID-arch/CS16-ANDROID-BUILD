@@ -1,48 +1,76 @@
 
-name: CS16 Android Build
+name: CS16 Android Native Build
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
-  prepare:
-    name: Prepare Xash3D Source
+  build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout project
+      - name: Checkout our repository
         uses: actions/checkout@v5
 
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            git python3 python3-pip \
-            ninja-build cmake build-essential
+      - name: Checkout CS16Client source
+        uses: actions/checkout@v5
+        with:
+          repository: FWGS/cs16-client
+          ref: main
+          submodules: recursive
+          path: source/CS16Client
 
-      - name: Clone Xash3D
-        run: |
-          git clone --recursive \
-            https://github.com/FWGS/xash3d-fwgs.git \
-            xash3d
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
-      - name: Initialize required submodules
-        run: |
-          cd xash3d
-          git submodule update --init --recursive
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Check source
+      - name: Install Android NDK and CMake
         run: |
-          test -f xash3d/waf
-          test -f xash3d/wscript
-          echo "Xash3D source is ready"
+          sdkmanager "ndk;28.2.13676358" "cmake;3.22.1"
 
-      - name: Upload source information
+      - name: Build Android APK
+        working-directory: source/CS16Client/android
         run: |
-          cd xash3d
-          git rev-parse HEAD
-          git submodule status
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleGitRelease
+
+      - name: Extract native libraries
+        run: |
+          mkdir -p output/apk
+          mkdir -p output/native
+
+          APK=$(find source/CS16Client/android/app/build/outputs/apk \
+            -name '*.apk' | head -n 1)
+
+          test -n "$APK"
+          cp "$APK" output/apk/CS16Client.apk
+
+          unzip -q "$APK" 'lib/*' -d output/native
+
+          find output/native -type f -name '*.so'
+
+      - name: Package native libraries
+        run: |
+          cd output
+          zip -r native-libraries.zip native
+
+      - name: Upload build results
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16-ANDROID-BUILD
+          path: |
+            output/apk/CS16Client.apk
+            output/native-libraries.zip
+          if-no-files-found: error
+          retention-days: 14
           
